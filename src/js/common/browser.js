@@ -157,7 +157,9 @@ Browser.storage.get = async function() {
 
 			// default values
 			if(!st) {
-				st = Browser.storage._default;
+				// copy, so that callers mutating st never modify the defaults
+				// (eg. a cached position surviving "restore defaults")
+				st = JSON.parse(JSON.stringify(Browser.storage._default));
 				Browser.storage.set(st);
 			}
 			resolve(st);
@@ -289,14 +291,17 @@ Browser.gui.getCallUrl = async function(tabId) {
 			browser.tabs.query({
 				active: true,               // Select active tabs
 				lastFocusedWindow: true     // In the current window
-			}, async function(tabs) {
-				resolve(tabs[0].id);
+			}, function(tabs) {
+				// no tab can be returned, eg. when the last focused window is a devtools/popup window
+				resolve(tabs && tabs.length ? tabs[0].id : null);
 			});
 		})
 	}
 
 	if(!tabId)
 		tabId = await getActiveTabId();
+	if(tabId == null)
+		return null;
 
 	// we call getState from the content script
 	const state = await Browser.rpc.call(tabId, 'getState', []);
