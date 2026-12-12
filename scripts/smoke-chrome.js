@@ -172,7 +172,7 @@ async function main() {
 		demo.on('Runtime.exceptionThrown', event => demoErrors.push(event.exceptionDetails.exception?.description || event.exceptionDetails.text));
 		await demo.send('Page.navigate', { url: `chrome-extension://${extensionId}/demo.html` });
 		const demoInfo = await waitFor(
-			() => evaluate(demo, '({title: document.title, ready: document.readyState, map: !!document.querySelector("#demoMap .leaflet-map-pane"), grid: !!document.querySelector("#demoMap .map-offline-note")})'),
+			() => evaluate(demo, '({title: document.title, ready: document.readyState, map: !!document.querySelector("#demoMap.gm-map .gm-tiles"), grid: !!document.querySelector("#demoMap .map-offline-note")})'),
 			state => state && state.ready === 'complete' && state.map && state.grid,
 			'demo page map and offline grid rendering'
 		);
