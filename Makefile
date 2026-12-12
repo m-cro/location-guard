@@ -32,34 +32,19 @@ build-opera: build/opera/manifest.json
 build-firefox: build/firefox/manifest.json
 build-edge: build/edge/manifest.json
 
-COMMON_MODULES = -x ./src/js/common/browser_base.js -x ./src/js/common/browser.js -x ./src/js/common/util.js -x ./src/js/common/post-rpc.js -x ./src/js/common/laplace.js
-
 MV3_TARGETS = chrome edge opera
 BUILD_NAME = $(notdir $(patsubst %/,%,$(dir $@)))
 BUILD_DIR = $(patsubst %/,%,$(dir $@))
 MV3_FLAG = $(if $(filter $(BUILD_NAME),$(MV3_TARGETS)),-Dis_chromium_mv3,)
 
-build/%/manifest.json: $(call find, src, *) package.json package-lock.json Makefile
+build/%/manifest.json: $(call find, src, *) scripts/build.js package.json package-lock.json Makefile
 	rm -rf $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)
 	cp -r src/* $(BUILD_DIR)
 	find $(BUILD_DIR)/js -type f -name '*.js' -delete
 
-	# bundles with common modules
-	npx browserify -r ./src/js/common/browser_base.js -r ./src/js/common/browser.js -r ./src/js/common/util.js -r ./src/js/common/post-rpc.js -r ./src/js/common/laplace.js  > $(BUILD_DIR)/js/common.js
-
-	# entry points
-	npx browserify $(COMMON_MODULES) ./src/js/main.js            > $(BUILD_DIR)/js/main.js
-	npx browserify $(COMMON_MODULES) ./src/js/content/content.js > $(BUILD_DIR)/js/content/content.js
-	npx browserify $(COMMON_MODULES) ./src/js/gui/options.js     > $(BUILD_DIR)/js/gui/options.js
-	npx browserify $(COMMON_MODULES) ./src/js/gui/demo.js        > $(BUILD_DIR)/js/gui/demo.js
-	npx browserify $(COMMON_MODULES) ./src/js/gui/popup.js       > $(BUILD_DIR)/js/gui/popup.js
-	npx browserify $(COMMON_MODULES) ./src/js/gui/faq.js         > $(BUILD_DIR)/js/gui/faq.js
-
-	npx browserify ./src/js/content/inject.js                    > $(BUILD_DIR)/js/content/inject.js
-	if [ "$(filter $(BUILD_NAME), $(MV3_TARGETS))" ]; then npx browserify ./src/js/main.js > $(BUILD_DIR)/js/service-worker.js; fi
-
-	# copy module css/images
+	# bundle the scripts (see scripts/build.js)
+	node scripts/build.js $(BUILD_DIR) $(if $(filter $(BUILD_NAME),$(MV3_TARGETS)),--service-worker,)
 
 	cpp -P -Dis_$(BUILD_NAME) $(MV3_FLAG) src/manifest.json | sed '/^[[:space:]]*\/\//d' > $(BUILD_DIR)/manifest.json
 	sed 's/%BUILD%/$(BUILD_NAME)/' $(BUILD_DIR)/js/common.js > $(BUILD_DIR)/js/common.js.tmp && mv $(BUILD_DIR)/js/common.js.tmp $(BUILD_DIR)/js/common.js
