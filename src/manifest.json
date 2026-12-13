@@ -1,6 +1,7 @@
 // To avoid maintaining 4 separate manifest files, we pass this by the C
 // preprocessor during build. One of the following is always defined:
-//   is_chrome, is_firefox, is_opera, is_edge, is_chromium_mv3
+//   is_chrome, is_firefox, is_opera, is_edge
+// All builds use Manifest V3.
 {
 	"name": "Location Guard",
 	"description": "Hide your geographic location from websites.",
@@ -12,13 +13,17 @@
 		"128": "images/pin_128.png"
 	},
 	"version": "2.6.2",
+	"manifest_version": 3,
 
 #if is_firefox
-	// Needed for Firefox on Android. New id for this fork (the original
-	// jetpack id is registered to the upstream AMO listing).
+	// New id for this fork (the original jetpack id is registered to the
+	// upstream AMO listing).
+	// 140 (an ESR): needed for data_collection_permissions. "world": "MAIN"
+	// content scripts need 128.
 	"browser_specific_settings": {
 		"gecko": {
 			"id": "location-guard-r-thak@r-thak.github.io",
+			"strict_min_version": "140.0",
 			"data_collection_permissions": {
 				"required": ["none"]
 			}
@@ -26,23 +31,15 @@
 	},
 #endif
 
-#if is_chromium_mv3
 	"permissions": ["storage"],
 	"host_permissions": ["http://*/*", "https://*/*"],
-	"manifest_version": 3,
-#else
-	"permissions": ["http://*/*", "https://*/*", "storage"],
-	"manifest_version": 2,
-#endif
 
 	"background": {
-#if is_chromium_mv3
-		"service_worker": "js/service-worker.js"
-#elif !is_firefox
-		"persistent": false,
+#if is_firefox
+		// Firefox does not support background service workers
 		"scripts": ["js/common.js", "js/main.js"]
 #else
-		"scripts": ["js/common.js", "js/main.js"]
+		"service_worker": "js/service-worker.js"
 #endif
 	},
 
@@ -51,18 +48,12 @@
 		"open_in_tab": true
 	},
 
-#if !is_chromium_mv3
-	"web_accessible_resources": ["js/content/inject.js"],
-#endif
-
 // page_action has better user experience in Firefox
-// browser_action has better experience in Chrome/Edge
-#if is_chromium_mv3
-	"action": {
-#elif is_chrome || is_edge
-	"browser_action": {
-#else
+// action has better experience in Chrome/Edge/Opera
+#if is_firefox
 	"page_action": {
+#else
+	"action": {
 #endif
 		"default_icon": {
 			"16": "images/pin_16.png",
@@ -79,18 +70,15 @@
 
 	"content_scripts": [{
 		"js": ["js/common.js", "js/content/content.js"],
-		"matches": ["\u003Call_urls\u003E"],
+		"matches": ["<all_urls>"],
 		"run_at": "document_start",
 		"all_frames": true
-	}
-#if is_chromium_mv3
-	, {
+	}, {
+		// replaces navigator.geolocation in the page itself, before any page script runs
 		"js": ["js/content/inject.js"],
-		"matches": ["\u003Call_urls\u003E"],
+		"matches": ["<all_urls>"],
 		"run_at": "document_start",
 		"all_frames": true,
 		"world": "MAIN"
-	}
-#endif
-	]
+	}]
 }

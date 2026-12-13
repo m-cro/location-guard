@@ -49,22 +49,20 @@ Browser._main_script = function() {
 	// - [android-only] the icon is _not_ hidden when navigating away from a page
 	// - the icon _is_ hidden on history.pushstate (eg on google maps when
 	//   clicking on some label) although the same page remains loaded
+	// This keeps no state: the background is an event page that can be unloaded
+	// at any time, so a record of where the icon was shown would be lost.
 	//
 	if(Browser.capabilities.needsPAManualHide()) {
-		Browser.gui.iconShown = {};
-
 		browser.tabs.onUpdated.addListener(function(tabId, info) {
-			// minimize overhead: only act if we have shown an icon in this tab before
-			if(!Browser.gui.iconShown[tabId]) return;
-
 			if(info.status == 'loading')
 				// tab is loading, make sure the icon is hidden
 				browser.pageAction.hide(tabId);
 			else if(info.status == 'complete')
 				// this fires after history.pushState. Call refreshIcon to reset
-				// the icon if it was incorrectly hidden
+				// the icon if it was incorrectly hidden (it stays hidden if
+				// the page has not used the API)
 				Browser.gui.refreshIcon(tabId);
-		});
+		}, { properties: ['status'] });
 	}
 
 	// set default icon (for browser action)
@@ -187,13 +185,10 @@ Browser.storage.clear = async function() {
 //
 //
 Browser.gui.refreshIcon = async function(tabId) {
-	// delegate the call to the 'main' script if:
-	// - we're in 'content': browser.pageAction/browserAction is not available there
-	// - we use the FF pageAction workaround: we need to update Browser.gui.iconShown in 'main'
+	// delegate the call to the 'main' script if we're in 'content':
+	// browser.pageAction/action is not available there
 	//
-	if(Browser._script == 'content' ||
-	   (Browser._script != 'main' && Browser.capabilities.needsPAManualHide())
-	) {
+	if(Browser._script == 'content') {
 		await Browser.rpc.call(null, 'refreshIcon', [tabId]);
 		return;
 	}
@@ -220,9 +215,6 @@ Browser.gui._refreshPageAction = function(tabId, info) {
 	}
 
 	return new Promise(resolve => {
-		if(Browser.gui.iconShown)
-			Browser.gui.iconShown[tabId] = 1;
-
 		browser.pageAction.setPopup({
 			tabId: tabId,
 			popup: "popup.html?tabId=" + tabId		// pass tabId in the url

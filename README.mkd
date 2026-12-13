@@ -22,8 +22,8 @@ npm test
 make build-chrome build-firefox build-edge build-opera
 ```
 
-Chrome, Edge, and Opera builds use Manifest V3 with a service worker. Firefox
-uses Manifest V2. Create installable archives with `make package-chrome
+All builds use Manifest V3. Chrome, Edge, and Opera use a background service
+worker; Firefox (140 or newer) uses a background event page. Create installable archives with `make package-chrome
 package-firefox package-edge package-opera`. To launch a local Chrome build
 with an automated UI and geolocation smoke check, use a Chrome for Testing or
 Chromium executable and run:
@@ -40,6 +40,17 @@ profile when it exits. In restricted macOS automation sandboxes, run the check
 where Chrome can access macOS application services and bind localhost. The
 extension build itself remains loadable in regular Chrome through the
 Extensions page's **Load unpacked** action.
+
+For a headless Firefox check, run:
+
+```sh
+make test-firefox-smoke FIREFOX="/path/to/firefox"
+```
+
+It installs the build as a temporary add-on in a temporary profile, serves a
+localhost page whose Content-Security-Policy forbids inline scripts, and passes
+only if that page receives a protected location instead of the real one that
+Firefox is configured to report.
 
 ## Frequently Asked Questions
 

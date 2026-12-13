@@ -18,6 +18,7 @@ default:
 	@echo "\ntesting:"
 	@echo make [CHROME=/path/to/google-chrome] test-chrome
 	@echo make [FIREFOX=/path/to/firefox] test-firefox
+	@echo make [FIREFOX=/path/to/firefox] test-firefox-smoke
 	@echo make test-firefox-android
 	@echo
 
@@ -32,10 +33,10 @@ build-opera: build/opera/manifest.json
 build-firefox: build/firefox/manifest.json
 build-edge: build/edge/manifest.json
 
-MV3_TARGETS = chrome edge opera
+# Chromium builds use a background service worker (Firefox does not support them)
+SERVICE_WORKER_TARGETS = chrome edge opera
 BUILD_NAME = $(notdir $(patsubst %/,%,$(dir $@)))
 BUILD_DIR = $(patsubst %/,%,$(dir $@))
-MV3_FLAG = $(if $(filter $(BUILD_NAME),$(MV3_TARGETS)),-Dis_chromium_mv3,)
 
 build/%/manifest.json: $(call find, src, *) scripts/build.js package.json package-lock.json Makefile
 	rm -rf $(BUILD_DIR)
@@ -44,9 +45,9 @@ build/%/manifest.json: $(call find, src, *) scripts/build.js package.json packag
 	find $(BUILD_DIR)/js -type f -name '*.js' -delete
 
 	# bundle the scripts (see scripts/build.js)
-	node scripts/build.js $(BUILD_DIR) $(if $(filter $(BUILD_NAME),$(MV3_TARGETS)),--service-worker,)
+	node scripts/build.js $(BUILD_DIR) $(if $(filter $(BUILD_NAME),$(SERVICE_WORKER_TARGETS)),--service-worker,)
 
-	cpp -P -Dis_$(BUILD_NAME) $(MV3_FLAG) src/manifest.json | sed '/^[[:space:]]*\/\//d' > $(BUILD_DIR)/manifest.json
+	cpp -P -Dis_$(BUILD_NAME) src/manifest.json | sed '/^[[:space:]]*\/\//d' > $(BUILD_DIR)/manifest.json
 	sed 's/%BUILD%/$(BUILD_NAME)/' $(BUILD_DIR)/js/common.js > $(BUILD_DIR)/js/common.js.tmp && mv $(BUILD_DIR)/js/common.js.tmp $(BUILD_DIR)/js/common.js
 	if [ -f $(BUILD_DIR)/js/service-worker.js ]; then sed 's/%BUILD%/$(BUILD_NAME)/' $(BUILD_DIR)/js/service-worker.js > $(BUILD_DIR)/js/service-worker.js.tmp && mv $(BUILD_DIR)/js/service-worker.js.tmp $(BUILD_DIR)/js/service-worker.js; fi
 
@@ -83,6 +84,11 @@ test-opera: build/opera/manifest.json
 
 test-firefox: build/firefox/manifest.json
 	npx web-ext --source-dir build/firefox -f "$(FIREFOX)" run --browser-console
+
+# Headless check that a page with a strict CSP gets a protected location.
+test-firefox-smoke: build/firefox/manifest.json
+	@test -n "$(FIREFOX)" || (echo 'Set FIREFOX to a Firefox executable.' >&2; exit 2)
+	node scripts/smoke-firefox.js "$(FIREFOX)" build/firefox
 
 test-firefox-android: build/location-guard-firefox-$(VER).xpi
 	adb push build/location-guard-firefox-$(VER).xpi /mnt/sdcard/
