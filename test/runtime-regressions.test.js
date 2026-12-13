@@ -124,7 +124,6 @@ async function testNoisyPositionsStripNativeVerticalAndMotionFields() {
 		inDemo: true, testing: false,
 		init() {},
 		capabilities: {
-			mainWorldContentScript() { return false; },
 			permanentIcon() { return false; },
 			iframeGeoFromOwnDomain() { return false; }
 		},

@@ -95,4 +95,3 @@ function _code() {
 }
 
 module.exports = _code();
-module.exports._code = _code;

@@ -1,5 +1,5 @@
-// This will be injected to the page by content.js. Either inline, by copying the code of the injectedCode function
-// in a <script>...</script>, or by inserting inject.js as an external script.
+// Replaces navigator.geolocation in the page. Runs in the page's MAIN world, from
+// inject.js (a MAIN world content script), or directly by content.js on the demo page.
 //
 module.exports = function(PostRPC) {
 	if(navigator.geolocation) {		// the geolocation API exists
@@ -79,8 +79,4 @@ module.exports = function(PostRPC) {
 			}
 		};
 	}
-
-	// remove script
-	var s = document.getElementById('__lg_script');
-	if(s) s.remove();	// DEMO: in demo injectCode is run directly so there's no script
 };

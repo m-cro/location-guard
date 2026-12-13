@@ -13,9 +13,8 @@
 // Sharing the common modules matters: on the demo page demo.js and content.js
 // are separate <script>s that must see the same Browser object.
 //
-// No minification and no syntax lowering: content.js injects the source of
-// injectedCode and PostRPC._code into pages as text, so those functions must
-// not reference esbuild helpers.
+// No minification and no syntax lowering, so the shipped code stays readable
+// for store review.
 //
 const path = require('node:path');
 const esbuild = require('esbuild');

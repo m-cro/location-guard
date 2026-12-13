@@ -311,10 +311,6 @@ Browser.gui.closePopup = function() {
 		window.close();
 }
 
-Browser.gui.getURL = function(url) {
-	return browser.runtime.getURL(url);
-}
-
 Browser.gui.mapTiles = async function() {
 	const st = await Browser.storage.get();
 	return Util.mapTileConfig(st);
@@ -356,12 +352,6 @@ Browser.capabilities.permanentIcon = function() {
 	// we use browserAction in browsers where pageAction is not properly supported (eg Chrome)
 	const manifest = browser.runtime.getManifest();
 	return !!(manifest.action || manifest.browser_action);
-}
-
-// In Chromium Manifest V3, content scripts run in the isolated world and page
-// injection is provided by a separate MAIN-world content script.
-Browser.capabilities.mainWorldContentScript = function() {
-	return browser.runtime.getManifest().manifest_version >= 3;
 }
 
 Browser.capabilities.supportedIconSizes = function() {
