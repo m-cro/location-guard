@@ -29,11 +29,16 @@ module.exports = function(PostRPC) {
 			watchUpdateRegistered = true;
 		}
 
-		// We replace geolocation methods with our own.
-		// getCurrentPosition will be called by the content script (not by the page)
-		// so we dont need to keep it at all.
+		// We replace the geolocation methods with our own, on Geolocation.prototype:
+		// replacing them only on navigator.geolocation would leave the native ones
+		// reachable from the prototype (or by deleting ours). The page never gets
+		// the native methods: the content script calls them in its own js
+		// environment, which does not see these replacements.
+		// Frames have their own Geolocation.prototype; this code runs in every
+		// frame, including about:blank ones (match_about_blank in manifest.json).
+		const geo = Object.getPrototypeOf(navigator.geolocation);
 
-		navigator.geolocation.getCurrentPosition = async function(cb1, cb2, options) {
+		geo.getCurrentPosition = async function(cb1, cb2, options) {
 			// call getNoisyPosition on the content-script
 			// call cb1 on success, cb2 on failure
 			try {
@@ -48,7 +53,7 @@ module.exports = function(PostRPC) {
 			}
 		};
 
-		navigator.geolocation.watchPosition = function(cb1, cb2, options) {
+		geo.watchPosition = function(cb1, cb2, options) {
 			// The content script decides whether the watch can expose real position
 			// data. The page never invokes the captured native watchPosition itself.
 			const handler = nextHandler++;
@@ -70,7 +75,7 @@ module.exports = function(PostRPC) {
 			return handler;
 		};
 
-		navigator.geolocation.clearWatch = function (handler) {
+		geo.clearWatch = function (handler) {
 			const watch = handlers[handler];
 			if(watch) {
 				watch.active = false;
@@ -78,5 +83,25 @@ module.exports = function(PostRPC) {
 				getPostRPC().call('stopWatch', [handler]).catch(() => {});
 			}
 		};
+
+		// A window from window.open starts with an about:blank document of this
+		// page's origin, which the page can use before the window's own content
+		// scripts run. Give it our methods right away; its content scripts
+		// replace them when they run.
+		const open = window.open;
+		if(typeof open == 'function') {
+			window.open = function() {
+				const win = open.apply(this, arguments);
+				try {
+					const winGeo = win && win.navigator.geolocation && Object.getPrototypeOf(win.navigator.geolocation);
+					if(winGeo && winGeo !== geo)
+						for(const name of ['getCurrentPosition', 'watchPosition', 'clearWatch'])
+							winGeo[name] = geo[name];
+				} catch(err) {
+					// not accessible (eg. another origin), so not by the page either
+				}
+				return win;
+			};
+		}
 	}
 };

@@ -68,17 +68,25 @@
 		"default_title": "Location Guard"
 	},
 
+	// Both content scripts also run in frames without a URL of their own
+	// (about:blank, srcdoc, blob:), which have the origin and permissions of
+	// the page that created them. Otherwise a page could create such a frame
+	// and use its unmodified geolocation.
 	"content_scripts": [{
 		"js": ["js/common.js", "js/content/content.js"],
 		"matches": ["<all_urls>"],
 		"run_at": "document_start",
-		"all_frames": true
+		"all_frames": true,
+		"match_about_blank": true,
+		"match_origin_as_fallback": true
 	}, {
 		// replaces navigator.geolocation in the page itself, before any page script runs
 		"js": ["js/content/inject.js"],
 		"matches": ["<all_urls>"],
 		"run_at": "document_start",
 		"all_frames": true,
+		"match_about_blank": true,
+		"match_origin_as_fallback": true,
 		"world": "MAIN"
 	}]
 }

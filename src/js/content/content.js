@@ -35,7 +35,12 @@ if(Browser.inDemo) {	// DEMO: this is set in demo.js
 
 var inFrame = (window != window.top);	// are we in a frame?
 var apiCalls = 0;						// how many times the API has been called here or in an iframe
-var myUrl = Browser.inDemo ? 'http://demo-page/' : window.location.href;	// DEMO: user-friendly url
+// DEMO: user-friendly url. Frames without a URL of their own (about:blank,
+// about:srcdoc, blob:) use the origin they inherit, so that the level set for
+// the site that created them applies.
+var myUrl = Browser.inDemo ? 'http://demo-page/' :
+	/^https?:$/.test(window.location.protocol) || window.origin == 'null' ? window.location.href :
+	window.origin + '/';
 var callUrl = myUrl;					// the url from which the last call is _shown_ to be made (it could be a nested frame if the last call was made there and Browser.capabilities.iframeGeoFromOwnDomain() is true)
 var activeWatches = {};
 var cancelledWatches = {};

@@ -67,16 +67,25 @@ async function testBrowserBaseHasAWorkerGlobalFallback() {
 async function testWatchNeverUsesPageNativeWatch() {
 	const nativeCalls = [];
 	const listeners = {};
-	const geo = {
-		getCurrentPosition() {},
-		watchPosition() { nativeCalls.push('watchPosition'); return 17; },
+	// like the real Geolocation, the native methods live on the prototype
+	class FakeGeolocation {
+		getCurrentPosition() { nativeCalls.push('getCurrentPosition'); }
+		watchPosition() { nativeCalls.push('watchPosition'); return 17; }
 		clearWatch() { nativeCalls.push('clearWatch'); }
-	};
+	}
+	const geo = new FakeGeolocation();
 	const oldNavigator = Object.getOwnPropertyDescriptor(global, 'navigator');
 	const oldWindow = global.window;
 	const oldDocument = global.document;
 	Object.defineProperty(global, 'navigator', { configurable: true, value: { geolocation: geo } });
-	global.window = { origin: 'https://example.test', addEventListener() {} };
+	// window.open returns a new window, with its own Geolocation.prototype
+	class PopupGeolocation {
+		getCurrentPosition() { nativeCalls.push('popup getCurrentPosition'); }
+		watchPosition() { nativeCalls.push('popup watchPosition'); }
+		clearWatch() {}
+	}
+	const popup = { navigator: { geolocation: new PopupGeolocation() } };
+	global.window = { origin: 'https://example.test', addEventListener() {}, open() { return popup; } };
 	global.document = { getElementById() { return null; } };
 
 	class FakePostRPC {
@@ -97,6 +106,20 @@ async function testWatchNeverUsesPageNativeWatch() {
 		geo.clearWatch(handler);
 		await new Promise(resolve => setImmediate(resolve));
 		assert.deepStrictEqual(nativeCalls, [], 'page-world clearWatch must not call native geolocation');
+
+		// the native methods must not be reachable through the prototype
+		FakeGeolocation.prototype.getCurrentPosition.call(geo, () => {}, () => {});
+		FakeGeolocation.prototype.watchPosition.call(geo, () => {}, () => {});
+		await new Promise(resolve => setImmediate(resolve));
+		assert.deepStrictEqual(nativeCalls, [], 'native geolocation must not be reachable through Geolocation.prototype');
+		assert.deepStrictEqual(Object.keys(geo), [], 'methods are replaced on the prototype, not on the instance');
+
+		// a new window gets the replaced methods before the page can use it
+		assert.strictEqual(window.open('/x'), popup);
+		PopupGeolocation.prototype.getCurrentPosition.call(popup.navigator.geolocation, () => {}, () => {});
+		popup.navigator.geolocation.watchPosition(() => {}, () => {});
+		await new Promise(resolve => setImmediate(resolve));
+		assert.deepStrictEqual(nativeCalls, [], 'native geolocation must not be reachable through a new window');
 	} finally {
 		if(oldNavigator) Object.defineProperty(global, 'navigator', oldNavigator);
 		else delete global.navigator;

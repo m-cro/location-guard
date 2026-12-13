@@ -19,6 +19,13 @@ function assertCommonMV3(manifest) {
 	assert.deepEqual(main.js, ['js/content/inject.js']);
 	assert.equal(main.run_at, 'document_start');
 	assert.equal(main.all_frames, true);
+
+	// blank frames share the page's origin and must not expose native geolocation
+	for(const script of manifest.content_scripts) {
+		assert.equal(script.all_frames, true);
+		assert.equal(script.match_about_blank, true);
+		assert.equal(script.match_origin_as_fallback, true);
+	}
 }
 
 for(const target of ['chrome', 'edge', 'opera']) {
