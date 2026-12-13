@@ -108,6 +108,34 @@ const Browser = {
 		}
 	},
 
+	// Browser.permissions
+	//
+	// Location Guard needs access to all http(s) sites: its content scripts run
+	// only where it has access, and elsewhere pages get the real geolocation.
+	// With Manifest V3 the user can withdraw this access.
+	//
+	permissions: {
+		// Browser.permissions.hasSiteAccess()
+		//
+		// True if the extension can access all http(s) sites.
+		//
+		hasSiteAccess: async function() {},
+
+		// Browser.permissions.requestSiteAccess()
+		//
+		// Asks the user for access to all http(s) sites. Must be called
+		// directly from a user input handler (eg. a click), before any await.
+		// Resolves to true if access was granted.
+		//
+		requestSiteAccess: async function() {},
+
+		// Browser.permissions.addChangeListener(listener)
+		//
+		// Calls listener() whenever the extension's permissions change.
+		//
+		addChangeListener: function(listener) {},
+	},
+
 	// Browser.gui
 	//
 	// Class controlling the browser's GUI. The main GUI element is the extension's icon. Each tab has
@@ -145,6 +173,12 @@ const Browser = {
 		// (at most one internal page should be open)
 		//
 		showPage: function(name) {},
+
+		// Browser.gui.bringToFront()
+		//
+		// Makes the tab of the calling internal page the active one.
+		//
+		bringToFront: async function() {},
 
 		// Browser.gui.getCallUrl(tabId)
 		//

@@ -55,6 +55,7 @@
 	.menu-list li.icon-pin a   { background-image: url("images/pin_16.png"); }
 	.menu-list li.icon-pause a { background-image: url("images/pause.png"); }
 	.menu-list li.icon-play a  { background-image: url("images/play.png"); }
+	.menu-list li.site-access a { color: #b12222; font-weight: bold; padding-left: 1em; }
 
 	/* the level chooser covers the list, below the header */
 	#levels {
@@ -102,6 +103,7 @@
 			<label><input name="level" id="real" type="radio">Use real location</label>
 		</div>
 		<ul class="menu-list">
+			<li id="siteAccessItem" class="site-access" hidden><a href="#" id="siteAccess">No access to websites: fix</a></li>
 			<li><a class="icon-carat-r" href="#" id="setLevel">Set level for <b></b></a></li>
 			<li id="pauseItem"><a href="#" id="pause"></a></li>
 			<li class="icon-pin"><a href="#" id="hideIcon">Hide icon</a></li>

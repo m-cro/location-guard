@@ -23,7 +23,10 @@ make build-chrome build-firefox build-edge build-opera
 ```
 
 All builds use Manifest V3. Chrome, Edge, and Opera use a background service
-worker; Firefox (140 or newer) uses a background event page. Create installable archives with `make package-chrome
+worker; Firefox (140 or newer) uses a background event page. With Manifest V3
+users can withdraw the extension's access to websites, which leaves those sites
+unprotected; Location Guard then shows a warning in the options page (and a `!`
+badge on the toolbar button in Chromium browsers). Create installable archives with `make package-chrome
 package-firefox package-edge package-opera`. To launch a local Chrome build
 with an automated UI and geolocation smoke check, use a Chrome for Testing or
 Chromium executable and run:
@@ -50,7 +53,12 @@ make test-firefox-smoke FIREFOX="/path/to/firefox"
 It installs the build as a temporary add-on in a temporary profile, serves a
 localhost page whose Content-Security-Policy forbids inline scripts, and passes
 only if that page receives a protected location instead of the real one that
-Firefox is configured to report.
+Firefox is configured to report, also when it asks through
+`Geolocation.prototype`, a new `about:blank` frame, or a new window that has
+not loaded yet. It also checks the demo
+and options pages, the page action, and the warning shown when the extension's
+access to websites is withdrawn. Both smoke tests check the same bypasses and
+the warning.
 
 ## Frequently Asked Questions
 

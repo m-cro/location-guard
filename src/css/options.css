@@ -51,6 +51,17 @@
 .map-provider-settings h3 {
 	margin-bottom: 0.4em;
 }
+.site-access-warning {
+	margin-bottom: 1em;
+	padding: 0.2em 1em;
+	border: 1px solid #b12222;
+	border-radius: 3px;
+	background: #fdeeee;
+	color: #5c1010;
+}
+.site-access-warning > p:last-child {
+	margin-bottom: 0.8em !important;
+}
 .map-settings-error {
 	color: #a00;
 }

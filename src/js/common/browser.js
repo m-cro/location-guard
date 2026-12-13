@@ -30,7 +30,25 @@ Browser._main_script = function() {
 
 		else if(details.reason == "update")
 			Util.events.fire('browser.update');
+
+		// eg. an update from an older version whose access was not carried over
+		Browser._warnIfNoSiteAccess();
 	});
+
+	// Warn when the user withdraws access to sites: without it pages get the
+	// real location. The listeners are registered when the background starts,
+	// so that these events can wake it up.
+	//
+	browser.permissions.onRemoved.addListener(function() {
+		Browser._warnIfNoSiteAccess();
+		Browser.gui.refreshAllIcons();
+	});
+	browser.permissions.onAdded.addListener(function() {
+		Browser.gui.refreshAllIcons();
+	});
+	// wakes the background on browser startup, to show the missing access on
+	// the browser action's icon (it is refreshed below)
+	browser.runtime.onStartup.addListener(function() {});
 
 	// some operations cannot be done by other scripts, so we set
 	// handlers to do them in the main script
@@ -181,6 +199,36 @@ Browser.storage.clear = async function() {
 };
 
 
+//////////////////// permissions ///////////////////////////
+//
+// the same as host_permissions in manifest.json
+Browser.permissions._origins = ['http://*/*', 'https://*/*'];
+
+Browser.permissions.hasSiteAccess = async function() {
+	return await browser.permissions.contains({ origins: Browser.permissions._origins });
+};
+
+Browser.permissions.requestSiteAccess = function() {
+	// no await before the request: Firefox accepts it only directly in a user input handler
+	return browser.permissions.request({ origins: Browser.permissions._origins });
+};
+
+Browser.permissions.addChangeListener = function(listener) {
+	browser.permissions.onAdded.addListener(listener);
+	browser.permissions.onRemoved.addListener(listener);
+};
+
+// shows the options page, which explains the problem, if there is no access to sites
+Browser._warnIfNoSiteAccess = async function() {
+	if(await Browser.permissions.hasSiteAccess()) return;
+
+	// an open options page shows the warning itself (openOptionsPage would open
+	// a second one if its url has a different #panel)
+	if(!(await Browser.rpc.call(null, 'showSiteAccessWarning', [])))
+		await browser.runtime.openOptionsPage();
+};
+
+
 //////////////////// gui ///////////////////////////
 //
 //
@@ -232,16 +280,18 @@ Browser.gui._refreshPageAction = function(tabId, info) {
 	});
 }
 
-Browser.gui._refreshBrowserAction = function(tabId, info) {
+Browser.gui._refreshBrowserAction = async function(tabId, info) {
 	const action = browser.action || browser.browserAction;
+	// the icon is always visible, so it also shows if site access is missing
+	const siteAccess = await Browser.permissions.hasSiteAccess();
 	return new Promise(resolve => {
 		action.setTitle({
 			tabId: tabId,
-			title: info.title
+			title: siteAccess ? info.title : Browser.gui.noSiteAccessTitle
 		});
 		action.setBadgeText({
 			tabId: tabId,
-			text: (info.apiCalls || "").toString()
+			text: siteAccess ? (info.apiCalls || "").toString() : "!"
 		});
 		action.setBadgeBackgroundColor({
 			tabId: tabId,
@@ -257,6 +307,8 @@ Browser.gui._refreshBrowserAction = function(tabId, info) {
 		}, resolve);		// setIcon is the only browserAction.set* method with a callback
 	});
 }
+
+Browser.gui.noSiteAccessTitle = "Location Guard\nNo access to websites: they can get your real location";
 
 Browser.gui.refreshAllIcons = async function() {
 	return new Promise(resolve => {
@@ -275,6 +327,11 @@ Browser.gui.refreshAllIcons = async function() {
 
 Browser.gui.showPage = function(name) {
 	browser.tabs.create({ url: browser.runtime.getURL(name) });
+};
+
+Browser.gui.bringToFront = async function() {
+	const tab = await browser.tabs.getCurrent();
+	if(tab) await browser.tabs.update(tab.id, { active: true });
 };
 
 Browser.gui.getCallUrl = async function(tabId) {

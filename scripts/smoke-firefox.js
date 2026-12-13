@@ -6,9 +6,20 @@
 // Starts headless Firefox with a temporary profile, installs the extension as a
 // temporary add-on through WebDriver BiDi, and loads a localhost page whose
 // Content-Security-Policy forbids inline scripts. The page's first script asks
-// for the location immediately and posts the result back. Firefox's location
-// provider is pinned to REAL below, so the test passes only if the page
-// receives a protected (different) location.
+// for the location immediately and posts the result back, and does the same
+// through known bypasses: the native method on Geolocation.prototype, and the
+// geolocation of a new about:blank frame. Another tab asks through a new
+// window (window.open) before it loads. Firefox's location provider is
+// pinned to REAL below, so the test passes only if every request receives a
+// protected (different) location.
+//
+// It also withdraws the add-on's access to websites, and checks that the
+// options page is opened (or switched) to the warning, whose button asks for
+// access.
+//
+// For an unpacked build the default level is set to "real" and only the test
+// site to "medium" first, so a frame that applied the wrong site's level would
+// also receive REAL.
 //
 // For an unpacked build it then checks that the demo and options pages render,
 // and the Firefox page action workaround in browser.js: the icon is shown on
@@ -64,32 +75,81 @@ const PREFS = {
 	'toolkit.telemetry.reportingpolicy.firstRun': false,
 	'app.update.disabledForTesting': true,
 	'extensions.update.enabled': false,
+	// window.open without a click, for the new window check
+	'dom.disable_open_during_load': false,
+	// unload the background event page after 2s idle (instead of 30s), so that
+	// the site access check below must wake it up
+	'extensions.background.idle.timeout': 2,
 };
+
+// the ways page.js asks for the location
+const REQUESTS = ['page', 'prototype', 'blank frame'];
 
 function startServer() {
 	let resolveResult;
 	const result = new Promise(resolve => resolveResult = resolve);
+	const results = {};
+	const extra = {};		// results of other requests (see waitForResult)
 	const server = http.createServer((req, res) => {
 		if(req.method === 'POST' && req.url === '/result') {
 			let body = '';
 			req.on('data', chunk => body += chunk);
-			req.on('end', () => { res.end('ok'); resolveResult(JSON.parse(body)); });
+			req.on('end', () => {
+				res.end('ok');
+				const data = JSON.parse(body);
+				(REQUESTS.includes(data.request) ? results : extra)[data.request] = data;
+				if(REQUESTS.every(r => results[r])) resolveResult(results);
+			});
 			return;
 		}
 		if(req.url === '/page.js') {
 			res.writeHead(200, { 'Content-Type': 'text/javascript' });
 			// runs as early as the page allows, like a tracking script would
 			res.end(`
-				function report(data) { fetch('/result', { method: 'POST', body: JSON.stringify(data) }); }
-				// only on the tab's first load, so that a reload does not use geolocation
-				if(!sessionStorage.getItem('located')) {
-					sessionStorage.setItem('located', '1');
-					navigator.geolocation.getCurrentPosition(
+				function locate(request, geolocation, getCurrentPosition) {
+					function report(data) {
+						data.request = request;
+						fetch('/result', { method: 'POST', body: JSON.stringify(data) });
+					}
+					getCurrentPosition.call(geolocation,
 						p => report({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
 						e => report({ error: e.code + ' ' + e.message }),
 						{ timeout: 30000 });
 				}
+				// only on the tab's first load, so that a reload does not use geolocation
+				if(!sessionStorage.getItem('located')) {
+					sessionStorage.setItem('located', '1');
+					const geo = navigator.geolocation;
+					locate('page', geo, geo.getCurrentPosition);
+					locate('prototype', geo, Geolocation.prototype.getCurrentPosition);
+					const frame = document.createElement('iframe');
+					document.documentElement.appendChild(frame);
+					const frameGeo = frame.contentWindow.navigator.geolocation;
+					locate('blank frame', frameGeo, frameGeo.getCurrentPosition);
+				}
 			`);
+			return;
+		}
+		if(req.url === '/window.js') {
+			res.writeHead(200, { 'Content-Type': 'text/javascript' });
+			// the new window's document is still the initial about:blank one
+			res.end(`
+				const win = window.open('/blank');
+				win.navigator.geolocation.getCurrentPosition(
+					p => report({ lat: p.coords.latitude, lng: p.coords.longitude }),
+					e => report({ error: e.code + ' ' + e.message }),
+					{ timeout: 5000 });
+				function report(data) {
+					data.request = 'new window';
+					fetch('/result', { method: 'POST', body: JSON.stringify(data) });
+				}
+			`);
+			return;
+		}
+		if(req.url === '/window') {
+			res.writeHead(200, Object.assign({ 'Content-Type': 'text/html' },
+				csp ? { 'Content-Security-Policy': "script-src 'self'; connect-src 'self'" } : {}));
+			res.end('<!DOCTYPE html><title>new window geolocation test</title><script src="/window.js"></script>');
 			return;
 		}
 		if(req.url === '/') {
@@ -100,7 +160,7 @@ function startServer() {
 		}
 		res.writeHead(404).end();
 	});
-	return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, result, port: server.address().port })));
+	return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, result, extra, port: server.address().port })));
 }
 
 function withTimeout(promise, what) {
@@ -200,6 +260,55 @@ async function checkExtensionPages(client, pageContext, port) {
 	await waitFor(async () => !(await evaluate(client, options, iconShown)), 'the page action to be hidden after a reload');
 
 	assert.deepEqual(await evaluate(client, options, `JSON.stringify(__smokeErrors)`), '[]', 'the options page threw errors');
+
+	await checkSiteAccessWarning(client, demo, options);
+}
+
+// Withdraws the access to websites (like the user can in about:addons) in two
+// steps: with no options page open and the background unloaded, the
+// background must wake up and open one with the warning; with one open on another panel, it must switch to the warning.
+// Then checks that the warning's button asks for access.
+async function checkSiteAccessWarning(client, demo, oldOptions) {
+	const optionsPages = async () => (await client.send('browsingContext.getTree', { maxDepth: 0 }))
+		.contexts.filter(c => c.url.startsWith(`moz-extension://${UUID}/options.html`));
+	// the options panel is the default one, without a #hash
+	const warningShown = `['', '#options'].includes(location.hash) && !document.getElementById('siteAccessWarning').hidden`;
+
+	await client.send('browsingContext.close', { context: oldOptions });
+	await waitFor(() => evaluate(client, demo, `browser.extension.getBackgroundPage() === null`), 'the background page to unload');
+	await waitFor(async () => (await optionsPages()).length == 0, 'the options page to close');
+	// the content scripts' <all_urls> also covers http(s), so it goes too
+	assert.equal(await evaluate(client, demo, `browser.permissions.remove({ origins: ['<all_urls>', 'http://*/*'] })`),
+		true, 'site access could not be removed');
+	const options = await extensionContext(client, 'options.html');
+	await waitFor(() => evaluate(client, options, `document.readyState == 'complete' && ${warningShown}`),
+		'the options page opened by the background to show the missing site access');
+	await evaluate(client, options, `
+		window.__smokeErrors = [];
+		addEventListener('error', e => __smokeErrors.push(String(e.message)));
+		addEventListener('unhandledrejection', e => __smokeErrors.push(String(e.reason)));
+		location.hash = 'levels';
+		true`);
+
+	assert.equal(await evaluate(client, demo, `browser.permissions.remove({ origins: ['https://*/*'] })`), true);
+	await waitFor(() => evaluate(client, options, warningShown), 'the open options page to switch to the warning');
+	assert.equal((await optionsPages()).length, 1, 'the background must not open a second options page');
+
+	// Firefox grants permissions.request() only to real user input, which BiDi
+	// cannot send to extension pages. So this checks that the button calls it
+	// during the click itself (not after an await), and that the page handles
+	// the refusal.
+	const requested = await evaluate(client, options, `(() => {
+		const request = browser.permissions.request;
+		const calls = [];
+		browser.permissions.request = function(perms) { calls.push(perms); return request.call(this, perms); };
+		document.getElementById('grantSiteAccess').click();
+		return JSON.stringify(calls);
+	})()`);
+	assert.equal(requested, JSON.stringify([{ origins: ['http://*/*', 'https://*/*'] }]), 'the button must request site access during the click');
+	await new Promise(resolve => setTimeout(resolve, 500));
+	assert.equal(await evaluate(client, options, `document.getElementById('siteAccessWarning').hidden`), false);
+	assert.deepEqual(await evaluate(client, options, `JSON.stringify(__smokeErrors)`), '[]', 'the options page threw errors');
 }
 
 async function main() {
@@ -207,7 +316,7 @@ async function main() {
 	fs.writeFileSync(path.join(profile, 'user.js'),
 		Object.entries(PREFS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n') + '\n');
 
-	const { server, result, port } = await startServer();
+	const { server, result, extra, port } = await startServer();
 	const proc = spawn(firefox, ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0', 'about:blank'],
 		{
 			stdio: ['ignore', 'pipe', 'pipe'],
@@ -237,20 +346,53 @@ async function main() {
 			extensionData: { type: isArchive ? 'archivePath' : 'path', path: path.resolve(extension) },
 		});
 
+		if(addonId) {
+			// default "real", "medium" only for the test site
+			const demo = await extensionContext(client, 'demo.html');
+			await waitFor(() => evaluate(client, demo, `browser.storage.local.get('global').then(items => !!items.global)`), 'the settings');
+			await evaluate(client, demo, `browser.storage.local.get('global').then(items => {
+				const st = items.global;
+				st.defaultLevel = 'real';
+				st.domainLevel['127.0.0.1:${port}'] = 'medium';
+				return browser.storage.local.set({ global: st });
+			}).then(() => true)`);
+		}
+
 		const { context } = await client.send('browsingContext.create', { type: 'tab' });
 		await client.send('browsingContext.navigate', { context, url: `http://127.0.0.1:${port}/`, wait: 'none' });
 
-		const position = await withTimeout(result, 'the page to report a position');
-		assert.ok(!position.error, 'geolocation failed: ' + position.error);
-		const moved = Math.hypot(position.lat - REAL.lat, position.lng - REAL.lng);
-		assert.ok(moved > 1e-6,
-			`page received the real location (${position.lat}, ${position.lng}): the extension did not protect it`);
+		const results = await withTimeout(result, 'the page to report positions');
+		for(const request of REQUESTS) {
+			const position = results[request];
+			assert.ok(!position.error, `geolocation (${request}) failed: ${position.error}`);
+			const moved = Math.hypot(position.lat - REAL.lat, position.lng - REAL.lng);
+			assert.ok(moved > 1e-6,
+				`${request} received the real location (${position.lat}, ${position.lng}): the extension did not protect it`);
+		}
+		const position = results.page;
+
+		// The new window's request goes to this tab's content script, which asks
+		// Firefox for the location on behalf of this tab. Firefox does not
+		// locate a tab hidden behind the new window, so this may end with an
+		// error; it must not be the real location.
+		const { context: windowTab } = await client.send('browsingContext.create', { type: 'tab' });
+		await client.send('browsingContext.navigate', { context: windowTab, url: `http://127.0.0.1:${port}/window`, wait: 'none' });
+		const fromWindow = await waitFor(() => extra['new window'], 'the new window request');
+		assert.ok(fromWindow.error || Math.hypot(fromWindow.lat - REAL.lat, fromWindow.lng - REAL.lng) > 1e-6,
+			`a new window received the real location (${fromWindow.lat}, ${fromWindow.lng})`);
+		const { contexts } = await client.send('browsingContext.getTree', { maxDepth: 0 });
+		for(const c of contexts.filter(c => c.url.startsWith(`http://127.0.0.1:${port}/`) && c.context != context))
+			await client.send('browsingContext.close', { context: c.context });
 
 		let summary = `Firefox smoke passed: add-on ${id}; ${csp ? 'CSP ' : ''}page got ${position.lat.toFixed(6)}, ${position.lng.toFixed(6)}` +
-			` (accuracy ${position.accuracy}) instead of the real ${REAL.lat}, ${REAL.lng}`;
+			` (accuracy ${position.accuracy}) instead of the real ${REAL.lat}, ${REAL.lng}; ` +
+			`its Geolocation.prototype and blank frame requests were also protected` +
+			(addonId ? ' (with the default level set to real)' : '') + '; ' +
+			(fromWindow.error ? `a new window's request ended with "${fromWindow.error}"` : `a new window's request got a protected location`);
 		if(addonId) {
 			await checkExtensionPages(client, context, port);
-			summary += '; demo map and options fixed location panel rendered; page action shown after the geolocation call, kept after pushState and hidden after a reload';
+			summary += '; demo map and options fixed location panel rendered; page action shown after the geolocation call, kept after pushState and hidden after a reload; ' +
+				'options page opened, and switched, to the warning when site access was withdrawn; its button requests access';
 		}
 		console.log(summary + '.');
 	} finally {

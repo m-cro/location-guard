@@ -101,13 +101,27 @@ async function pageForTarget(targetId, listTargets) {
 
 async function main() {
 	const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'location-guard-chrome-smoke-'));
-	const localServer = http.createServer((_request, response) => {
+	const localServer = http.createServer((request, response) => {
 		response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+		if(request.url === '/popup') return response.end('<!doctype html><title>popup</title>');
 		response.end(`<!doctype html><meta charset="utf-8"><title>Location Guard Geo Smoke</title><body>
 		<script>
-		navigator.geolocation.getCurrentPosition(position => {
-			document.body.dataset.position = JSON.stringify({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy });
-		}, error => { document.body.dataset.error = error.message; });
+		// also through known bypasses: the native method on Geolocation.prototype,
+		// and the geolocation of a new about:blank frame and of a new window
+		function locate(key, geolocation, getCurrentPosition) {
+			getCurrentPosition.call(geolocation, position => {
+				document.body.dataset[key] = JSON.stringify({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracy: position.coords.accuracy });
+			}, error => { document.body.dataset[key] = JSON.stringify({ error: error.message }); }, { timeout: 10000 });
+		}
+		locate('position', navigator.geolocation, navigator.geolocation.getCurrentPosition);
+		locate('prototype', navigator.geolocation, Geolocation.prototype.getCurrentPosition);
+		const frame = document.createElement('iframe');
+		document.body.appendChild(frame);
+		const frameGeo = frame.contentWindow.navigator.geolocation;
+		locate('frame', frameGeo, frameGeo.getCurrentPosition);
+		const popup = window.open('/popup');
+		const popupGeo = popup.navigator.geolocation;
+		locate('popup', popupGeo, popupGeo.getCurrentPosition);
 		</script></body>`);
 	});
 	await new Promise(resolve => localServer.listen(0, '127.0.0.1', resolve));
@@ -115,6 +129,7 @@ async function main() {
 	const args = [
 		'--headless=new',
 		'--disable-gpu',
+		'--disable-popup-blocking',
 		'--no-first-run',
 		'--no-default-browser-check',
 		`--user-data-dir=${profile}`,
@@ -226,14 +241,80 @@ async function main() {
 		const geoTarget = await browserCdp.send('Target.createTarget', { url: localUrl });
 		const geoPage = await pageForTarget(geoTarget.targetId, listTargets);
 		pages.add(geoPage);
-		const position = await waitFor(
-			() => evaluate(geoPage, 'document.body.dataset.position ? JSON.parse(document.body.dataset.position) : null'),
-			value => value && Number.isFinite(value.latitude),
-			'fixed geolocation response on localhost'
+		const positions = await waitFor(
+			() => evaluate(geoPage, `(() => {
+				const d = document.body.dataset;
+				return d.position && d.prototype && d.frame && d.popup ? { page: JSON.parse(d.position), prototype: JSON.parse(d.prototype), frame: JSON.parse(d.frame), popup: JSON.parse(d.popup) } : null;
+			})()`),
+			Boolean,
+			'fixed geolocation responses on localhost'
 		);
-		assert.ok(Math.abs(position.latitude - 37.421999) < 1e-9, `unexpected latitude: ${position.latitude}`);
-		assert.ok(Math.abs(position.longitude + 122.084057) < 1e-9, `unexpected longitude: ${position.longitude}`);
-		assert.equal(position.accuracy, 10);
+		for(const [request, value] of Object.entries(positions)) {
+			assert.ok(!value.error, `geolocation (${request}) failed: ${value.error}`);
+			assert.ok(Math.abs(value.latitude - 37.421999) < 1e-9, `unexpected latitude (${request}): ${value.latitude}`);
+			assert.ok(Math.abs(value.longitude + 122.084057) < 1e-9, `unexpected longitude (${request}): ${value.longitude}`);
+			assert.equal(value.accuracy, 10, `unexpected accuracy (${request})`);
+		}
+		const position = positions.page;
+		// Withdraw the access to websites as the user can ("Site access: On click"
+		// in chrome://extensions, through that page's API), then restore it.
+		const extensionsTarget = await browserCdp.send('Target.createTarget', { url: 'chrome://extensions/' });
+		const extensionsPage = await pageForTarget(extensionsTarget.targetId, listTargets);
+		pages.add(extensionsPage);
+		await waitFor(() => evaluate(extensionsPage, "typeof chrome.developerPrivate?.updateExtensionConfiguration == 'function'"), Boolean, 'chrome://extensions');
+		const setHostAccess = hostAccess => evaluate(extensionsPage,
+			`chrome.developerPrivate.updateExtensionConfiguration({ extensionId: '${extensionId}', hostAccess: '${hostAccess}' }).then(() => true)`);
+		const accessState = page => evaluate(page, `Promise.all([
+				chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] }), chrome.action.getBadgeText({}), chrome.action.getTitle({})
+			]).then(([access, badge, title]) => ({ access, badge, title, hash: location.hash, warning: document.getElementById('siteAccessWarning')?.hidden === false }))`);
+		const optionsTargets = async () => (await listTargets()).filter(t => t.url.startsWith(`chrome-extension://${extensionId}/options.html`));
+
+		// with no options page open, the background opens one with the warning
+		await browserCdp.send('Target.closeTarget', { targetId: optionsTarget.targetId });
+		await waitFor(optionsTargets, targets => targets.length == 0, 'the options page to close');
+		await setHostAccess('ON_CLICK');
+		const [opened] = await waitFor(optionsTargets, targets => targets.length == 1, 'the background to open the options page');
+		const warned = await pageForTarget(opened.id, listTargets);
+		pages.add(warned);
+		await warned.send('Runtime.enable');
+		warned.on('Runtime.exceptionThrown', event => pageErrors.push(event.exceptionDetails.exception?.description || event.exceptionDetails.text));
+		const withheld = await waitFor(() => accessState(warned), state => !state.access && state.badge === '!' && state.warning,
+			'the warning about the withdrawn site access');
+		assert.match(withheld.title, /No access to websites/);
+
+		// with one open on another panel, it switches to the warning
+		await setHostAccess('ON_ALL_SITES');
+		await waitFor(() => accessState(warned), state => state.access && state.badge === '' && !state.warning, 'the warning to clear once access is restored');
+		await evaluate(warned, "location.hash = 'levels'; true");
+		await setHostAccess('ON_CLICK');
+		await waitFor(() => accessState(warned), state => !state.access && state.badge === '!' && state.warning && state.hash === '#options',
+			'the open options page to switch to the warning');
+		assert.equal((await optionsTargets()).length, 1, 'no second options page is opened');
+		const popupTarget = await browserCdp.send('Target.createTarget', { url: `chrome-extension://${extensionId}/popup.html` });
+		const popup = await pageForTarget(popupTarget.targetId, listTargets);
+		pages.add(popup);
+		await waitFor(() => evaluate(popup, "document.readyState == 'complete' && !document.getElementById('siteAccessItem').hidden"), Boolean,
+			'the popup to show the missing site access');
+		await browserCdp.send('Target.closeTarget', { targetId: popupTarget.targetId });
+
+		// the button asks for access during a real click (Chrome then shows its
+		// own permission dialog, which a headless test cannot answer)
+		await evaluate(warned, `(() => {
+			const request = chrome.permissions.request;
+			window.__siteAccessRequests = [];
+			chrome.permissions.request = function(perms) { __siteAccessRequests.push(perms); return request.call(this, perms); };
+			return true;
+		})()`);
+		await warned.send('Page.bringToFront');
+		const button = await evaluate(warned, `(() => { const r = document.getElementById('grantSiteAccess').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+		for(const type of ['mousePressed', 'mouseReleased'])
+			await warned.send('Input.dispatchMouseEvent', { type, x: button.x, y: button.y, button: 'left', clickCount: 1 });
+		assert.equal(await waitFor(() => evaluate(warned, 'JSON.stringify(__siteAccessRequests)'), value => value !== '[]', 'the access request'),
+			JSON.stringify([{ origins: ['http://*/*', 'https://*/*'] }]));
+
+		await setHostAccess('ON_ALL_SITES');
+		await waitFor(() => accessState(warned), state => state.access && state.badge === '' && !state.warning, 'the warning to clear once access is restored');
+
 		await delay(250);
 		assert.deepEqual([...demoErrors, ...pageErrors], [], `Extension page JavaScript errors: ${[...demoErrors, ...pageErrors].join('; ')}`);
 		assert.ok(!requests.some(url => {
@@ -241,7 +322,7 @@ async function main() {
 			catch { return false; }
 		}), 'offline default requested public OSM tiles');
 
-		console.log(`Chrome smoke passed: extension ${extensionId}; demo rendered; Options controls/grid rendered; fixed localhost geolocation ${position.latitude}, ${position.longitude}; no options exceptions or public OSM tile requests.`);
+		console.log(`Chrome smoke passed: extension ${extensionId}; demo rendered; Options controls/grid rendered; fixed localhost geolocation ${position.latitude}, ${position.longitude} (also through Geolocation.prototype, a blank frame and a new window); site access warning shown when access was withdrawn (options page opened, or switched to, badge, title, popup) and cleared when restored; no options exceptions or public OSM tile requests.`);
 		console.log(`Options controls observed: latitude=${controls.latitude}, longitude=${controls.longitude}.`);
 	} finally {
 		for(const page of pages) page.close();

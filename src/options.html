@@ -20,6 +20,11 @@
 		</header>
 
 		<main class="content">
+			<div id="siteAccessWarning" class="site-access-warning" role="alert" hidden>
+				<p><b>Location Guard has no access to websites.</b> Websites it cannot access get your real location.</p>
+				<button class="btn" id="grantSiteAccess">Allow access to all websites</button>
+				<p class="small-font no-space">Then reload the pages that are already open.</p>
+			</div>
 			Default level:
 			<select id="defaultLevel">
 				<option value="fixed">Use fixed location</option>

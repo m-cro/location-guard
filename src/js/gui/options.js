@@ -444,6 +444,13 @@ function showCurrentPositionFixed() {
 	);
 }
 
+// shows the warning if there is no access to sites, returns true in that case
+async function refreshSiteAccessWarning() {
+	const missing = !(await Browser.permissions.hasSiteAccess());
+	byId('siteAccessWarning').hidden = !missing;
+	return missing;
+}
+
 async function restoreDefaults() {
 	if(window.confirm('Are you sure you want to restore the default options?')) {
 		await Browser.storage.clear();
@@ -473,6 +480,15 @@ document.addEventListener('DOMContentLoaded', function() {
 	byId('saveFixedCoordinates').addEventListener('click', saveFixedCoordinates);
 
 	byId('restoreDefaults').addEventListener('click', restoreDefaults);
+
+	byId('grantSiteAccess').addEventListener('click', function() {
+		// first thing in the click handler: Firefox needs the request to come from user input
+		Browser.permissions.requestSiteAccess()
+			.catch(err => Browser.log('site access request failed', err))
+			.then(refreshSiteAccessWarning);
+	});
+	Browser.permissions.addChangeListener(refreshSiteAccessWarning);
+	refreshSiteAccessWarning();
 	byId('deleteCache').addEventListener('click', deleteCache);
 
 	for(const a of document.querySelectorAll('#activeLevel a')) {
@@ -494,6 +510,14 @@ document.addEventListener('DOMContentLoaded', function() {
 
 	window.addEventListener('hashchange', showPage);
 	showPage();
+});
+
+// called by the main script when site access is missing, instead of opening another options page
+Browser.rpc.register('showSiteAccessWarning', async function() {
+	await refreshSiteAccessWarning();
+	location.hash = 'options';
+	await Browser.gui.bringToFront();
+	return true;
 });
 
 (async function() {

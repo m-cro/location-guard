@@ -18,8 +18,9 @@ async function doAction(e) {
 
 	switch(action) {
 		case 'options':
+		case 'siteAccess':		// the options page explains it
 		case 'faq':
-			var page = action == 'options' ? 'options.html' : 'faq.html#general';
+			var page = action == 'faq' ? 'faq.html#general' : 'options.html';
 
 			if(Browser.capabilities.popupAsTab()) {
 				// we're in a normal tab, just navigate to the page
@@ -97,6 +98,8 @@ async function drawUI() {
 	} else {
 		byId("title").parentElement.hidden = true;
 	}
+
+	byId("siteAccessItem").hidden = await Browser.permissions.hasSiteAccess();
 
 	byId("pause").textContent = (st.paused ? "Resume" : "Pause") + " Location Guard";
 	byId("pauseItem").className = st.paused ? "icon-play" : "icon-pause";
